@@ -122,6 +122,8 @@ const mira = {
     list: (root: string) => ipcRenderer.invoke('tasks:list', root) as Promise<{ prefix: string; tasks: Task[]; exists: boolean } | null>,
     save: (root: string, t: Partial<Task>) => ipcRenderer.invoke('tasks:save', root, t) as Promise<Task | null>,
     remove: (root: string, id: string) => ipcRenderer.invoke('tasks:delete', root, id) as Promise<boolean>,
+    // who created a task, worked on it and moved it, and when (.miraterminal/activity.log)
+    history: (root: string, id: string) => ipcRenderer.invoke('tasks:history', root, id) as Promise<{ at: string; who: string; id: string; what: string; title?: string }[]>,
     onChanged: (fn: (root: string) => void) => {
       const h = (_: unknown, r: string) => fn(r)
       ipcRenderer.on('tasks:changed', h)
@@ -140,6 +142,11 @@ const mira = {
     recheck: () => ipcRenderer.invoke('reviews:recheck') as Promise<boolean>
   },
   badge: (n: number) => ipcRenderer.invoke('app:badge', n) as Promise<boolean>,
+  // the task tools for Gemini CLI, Cursor CLI and Grok CLI, written once in their own settings
+  board: {
+    agents: () => ipcRenderer.invoke('board:agents') as Promise<{ id: string; installed: boolean; on: boolean }[]>,
+    set: (id: string, on: boolean) => ipcRenderer.invoke('board:set', id, on) as Promise<string>
+  },
   onAgentEvent: (fn: (pty: string, kind: 'working' | 'needs' | 'done') => void) => {
     const h = (_: unknown, pty: string, kind: 'working' | 'needs' | 'done') => fn(pty, kind)
     ipcRenderer.on('agent:event', h)

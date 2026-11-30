@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 // a folder that is not there is skipped : the public repository has no site
 const list = (dir, ext) => (existsSync(dir) ? readdirSync(dir) : []).filter((f) => f.endsWith(ext)).map((f) => join(dir, f))
-const js = [...list('skill/miraterminal/viewer', '.js'), ...list('site', '.js')]
+const js = [...list('skill/miraterminal/viewer', '.js'), ...list('site', '.js'), ...list('board', '.mjs')]
 const py = list('skill/miraterminal', '.py')
 
 let failed = 0

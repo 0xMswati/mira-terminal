@@ -340,7 +340,8 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                 {L('askBeforeDelete', 'Ask before deleting files', 'Claude Code asks before rm, git clean and git reset --hard, even when it accepts edits.', <Toggle on={s.askBeforeDelete} set={(v) => set({ askBeforeDelete: v })} />)}
               </Card>
               <Card>
-                {L('taskBoard', 'Agents follow the task board', 'Agents you start in a project read its tasks, move them as they work (in progress, then to review for you to test) and add the ones worth keeping. Claude also hears what changed on the board at each message. Applies to Claude Code, Codex and Grok CLI, from their next start.', <Toggle on={s.taskBoard} set={(v) => set({ taskBoard: v })} />)}
+                {L('taskBoard', 'Agents follow the task board', 'Agents you start in a project read its tasks, move them as they work (in progress, then to review for you to test) and add the ones worth keeping. Several agents can work on it at once, and each task keeps its history. Claude Code and Codex get it with each session, from their next start.', <Toggle on={s.taskBoard} set={(v) => set({ taskBoard: v })} />)}
+                {s.taskBoard && <BoardAgents L={L} />}
                 {L('markCommits', 'Mention Mira in agent commits', 'Adds Made with Mira Terminal and the agent name to commits agents make from Mira, with Mira Terminal as co-author, and to Claude Code pull requests. The agent keeps its own mention. Never over your own attribution setting.', <Toggle on={s.markCommits} set={(v) => set({ markCommits: v })} />)}
               </Card>
               {agents.filter((a) => a.installed).map((a) => {
@@ -934,4 +935,16 @@ function TabsPreview() {
       </div>
     </div>
   )
+}
+
+/* Gemini CLI, Cursor CLI and Grok CLI can't be given the task tools at launch : one switch each writes them in its own settings */
+const BOARD_LABEL: Record<string, string> = { gemini: 'Gemini CLI', cursor: 'Cursor CLI', grok: 'Grok CLI' }
+function BoardAgents({ L }: { L: (id: string, label: string, hint: string | undefined, c: ReactNode) => ReactNode }) {
+  const [list, setList] = useState<{ id: string; installed: boolean; on: boolean }[]>([])
+  const [err, setErr] = useState<Record<string, string>>({})
+  const load = () => void window.mira.board.agents().then(setList)
+  useEffect(load, [])
+  return <>{list.filter((a) => a.installed).map((a) => L(`board-${a.id}`, `Task board in ${BOARD_LABEL[a.id]}`,
+    err[a.id] || `Adds Mira's task tools to ${BOARD_LABEL[a.id]}'s own settings, for all its sessions. Switch off to remove them.`,
+    <Toggle on={a.on} set={(v) => void window.mira.board.set(a.id, v).then((e) => { setErr((x) => ({ ...x, [a.id]: e })); load() })} />))}</>
 }

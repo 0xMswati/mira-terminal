@@ -95,6 +95,13 @@
           "!**/__pycache__/**",
           "!**/*.pyc"
         ]
+      },
+      {
+        "from": "board",
+        "to": "board",
+        "filter": [
+          "*.mjs"
+        ]
       }
     ],
     "asarUnpack": [

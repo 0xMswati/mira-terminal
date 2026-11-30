@@ -468,7 +468,7 @@ export function TodoPage({ projects, tasks, ideas, reviews, filter, onFilter, ta
         if (!p || !t) return null
         const near = sortTasks((tasks[p.id] ?? []).filter((x) => match(x, p.id)))
         return (
-          <TaskPage t={t} project={p.name} part={parts[p.id]?.find((x) => x.id === t.part)} parts={parts[p.id] ?? []} agent={agent} agentName={agentName} agents={installed} tab={tabOf(p.id, t.id)}
+          <TaskPage t={t} project={p.name} root={p.path} part={parts[p.id]?.find((x) => x.id === t.part)} parts={parts[p.id] ?? []} agent={agent} agentName={agentName} agents={installed} tab={tabOf(p.id, t.id)}
             onSave={(x) => window.mira.tasks.save(p.path, x)} onStart={() => { setDetail(null); onStart(p, t) }} onCopy={say} onClose={() => setDetail(null)}
             onDelete={async () => { await window.mira.tasks.remove(p.path, t.id); setDetail(null) }}
             onStep={near.length > 1 ? (d) => { const k = near.findIndex((x) => x.id === t.id), n = near[(k + d + near.length) % near.length]; if (n) setDetail({ pid: p.id, id: n.id }) } : undefined} />

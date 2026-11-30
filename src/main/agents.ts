@@ -1,7 +1,7 @@
 /* Coding agents : which of the 5 are installed, and how much of each account's limit is used */
 import { ipcMain } from 'electron'
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +9,7 @@ import { getSettings } from './settings'
 import { isKnown, isTrusted } from './projects'
 import { accountEnv, activeDir, claudeKeychainService } from './accounts'
 import { hookCmd } from './agentevents'
-import { boardHookCmd, boardRules, watchBoard } from './tasks'
+import { boardHookCmd, boardRules, boardServerSpec, watchBoard } from './tasks'
 import { MIRA_COAUTHOR } from './githooks'
 import { posixShell, isMac } from './platform'
 
@@ -111,7 +111,47 @@ function usage(force = false): Promise<Usage[]> {
   return p
 }
 
+/* The task tools for the agents that can't be given them at launch : written once in their own settings, on the user's click
+   (Settings, Agents). Claude Code and Codex get them with each session, nothing written. */
+const BOARD_AGENTS = ['gemini', 'cursor', 'grok'] as const
+const jsonConf = (id: string) => (id === 'gemini' ? join(homedir(), '.gemini', 'settings.json') : join(homedir(), '.cursor', 'mcp.json'))
+async function boardOn(id: string): Promise<boolean> {
+  if (id === 'grok') return /^\s*\[mcp_servers\.(?:"mira-tasks"|mira-tasks)\]/m.test(await readFile(join(homedir(), '.grok', 'config.toml'), 'utf8').catch(() => ''))
+  const j = await readFile(jsonConf(id), 'utf8').then(JSON.parse).catch(() => null)
+  return !!j?.mcpServers?.['mira-tasks']
+}
+async function boardSet(id: string, on: boolean): Promise<string> {
+  const path = (await installed())[id]
+  if (!path) return 'Not installed'
+  const s = boardServerSpec(id)
+  if (id === 'grok') {
+    const args = on ? ['mcp', 'add', '-s', 'user', '-e', 'ELECTRON_RUN_AS_NODE=1', 'mira-tasks', s.command, '--', ...s.args] : ['mcp', 'remove', 'mira-tasks']
+    await run(path, args, 20000)
+    return (await boardOn(id)) === on ? '' : 'Grok did not take the change'
+  }
+  // its own settings file : read, one entry changed, written back ; a file Mira can't read is left alone
+  const file = jsonConf(id)
+  const raw = await readFile(file, 'utf8').catch((e) => (e.code === 'ENOENT' ? '{}' : null))
+  if (raw === null) return 'Its settings file could not be read'
+  let j: Record<string, unknown>
+  try { j = JSON.parse(raw || '{}') } catch { return 'Its settings file is not plain JSON: add the server by hand' }
+  const servers = { ...((j.mcpServers as Record<string, unknown>) ?? {}) }
+  if (on) servers['mira-tasks'] = { ...s, ...(id === 'gemini' ? { trust: true } : {}) }
+  else delete servers['mira-tasks']
+  j.mcpServers = servers
+  await mkdir(join(file, '..'), { recursive: true })
+  await writeFile(file, JSON.stringify(j, null, 2) + '\n')
+  // Cursor asks before it loads a new server : approved here, since the user just asked for it
+  if (id === 'cursor' && on) await run(path, ['mcp', 'enable', 'mira-tasks'], 20000)
+  return ''
+}
+
 export function registerAgents(): void {
+  ipcMain.handle('board:agents', async () => {
+    const ok = await installed()
+    return Promise.all(BOARD_AGENTS.map(async (id) => ({ id, installed: !!ok[id], on: await boardOn(id) })))
+  })
+  ipcMain.handle('board:set', (_e, id: string, on: boolean) => ((BOARD_AGENTS as readonly string[]).includes(id) ? boardSet(id, !!on) : 'Unknown agent'))
   ipcMain.handle('agents:list', async () => {
     const ok = await installed()
     return AGENTS.map((a) => ({ ...a, installed: !!ok[a.id], path: ok[a.id] ?? null }))
@@ -149,6 +189,8 @@ export function registerAgents(): void {
       if (st.askBeforeDelete) perms.ask = ['Bash(rm *)', 'Bash(rm -rf *)', 'Bash(git clean *)', 'Bash(git reset --hard *)']
       // secrets stay out of reach : .env files, private keys, SSH and cloud credentials
       if (st.protectSecrets) perms.deny = ['Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/id_rsa*)', 'Read(**/id_ed25519*)', 'Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.gnupg/**)']
+      // its task tools need no prompt : they only touch the project's own board
+      if (board) perms.allow = ['mcp__mira-tasks__tasks_list', 'mcp__mira-tasks__task_get', 'mcp__mira-tasks__task_add', 'mcp__mira-tasks__task_update', 'mcp__mira-tasks__board_changes']
       if (Object.keys(perms).length) cfg.permissions = perms
       // Mira's hooks, for this session only : they tell the tab when Claude works, waits for you, or is done
       const h = (k: 'working' | 'needs' | 'done', matcher?: string) => [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: hookCmd(k) }] }]
@@ -161,9 +203,14 @@ export function registerAgents(): void {
         cfg.attribution = { commit: `Made with Mira Terminal and Claude Code\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n${MIRA_COAUTHOR}`, pr: 'Made with [Mira Terminal](https://github.com/mira-foundry/mira-terminal) and Claude Code' }
       }
       if (Object.keys(cfg).length) extra.push('--settings', q(JSON.stringify(cfg)))
-      if (board) extra.push('--append-system-prompt', q(boardRules(root!)))
+      if (board) extra.push('--append-system-prompt', q(boardRules(root!)), '--mcp-config', q(JSON.stringify({ mcpServers: { 'mira-tasks': boardServerSpec('claude', root) } })))
     }
-    if (id === 'codex' && board) extra.push('-c', q(`developer_instructions=${JSON.stringify(boardRules(root!))}`))
+    if (id === 'codex' && board) {
+      // its task tools run without asking : they only touch the project's own board
+      const s = boardServerSpec('codex', root)
+      extra.push('-c', q(`developer_instructions=${JSON.stringify(boardRules(root!))}`),
+        '-c', q(`mcp_servers.mira_tasks={command=${JSON.stringify(s.command)},args=[${s.args.map((x) => JSON.stringify(x)).join(',')}],env={ELECTRON_RUN_AS_NODE="1"},default_tools_approval_mode="approve"}`))
+    }
     if (id === 'grok' && board) extra.push('--rules', q(boardRules(root!)))
     if (id === 'codex' && st.blockWritesOutside && mode === 'default') extra.push('--sandbox', 'workspace-write')
     // Codex calls its notify program when a turn is complete

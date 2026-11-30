@@ -1,9 +1,8 @@
 /* Tasks : a project's to-do list, kept in the project itself (.miraterminal/tasks.json), so it goes with the code in git.
    Agents can read and edit the same file ; Mira watches it and shows their changes at once. */
-import { BrowserWindow, ipcMain } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { basename, join } from 'node:path'
-import { appendFileSync } from 'node:fs'
 import { isKnown } from './projects'
 import { eventsDir } from './agentevents'
 import { agentTerminals } from './terminals'
@@ -54,6 +53,49 @@ function read(root: string): File {
   } catch { return { version: 1, prefix: prefixOf(root), next: 1, tasks: [] } }
 }
 
+/* One writer at a time : the agents' task tools (board/tasks-server.mjs) take the same lock, a folder made in one step */
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+function withLock<T>(root: string, fn: () => T): T {
+  const dir = join(root, '.miraterminal'), lock = join(dir, 'tasks.lock')
+  if (!noLinks(root, lock)) throw new Error('The project folder .miraterminal holds links to files outside the project')
+  mkdirSync(dir, { recursive: true })
+  for (let i = 0; ; i++) {
+    try { mkdirSync(lock); break } catch {
+      try { if (Date.now() - statSync(lock).mtimeMs > 10_000) { rmSync(lock, { recursive: true, force: true }); continue } } catch { /* gone meanwhile */ }
+      if (i > 200) throw new Error('The task board is busy, try again')
+      sleep(15)
+    }
+  }
+  try { return fn() } finally { rmSync(lock, { recursive: true, force: true }) }
+}
+/* the history of every task : one line per change, by the user here or by an agent through its tools */
+type Entry = { at: string; who: string; id: string; what: string; title?: string }
+const logFile = (root: string) => join(root, '.miraterminal', 'activity.log')
+function logChange(root: string, id: string, what: string, title: string): void {
+  try { if (noLinks(root, logFile(root))) appendFileSync(logFile(root), JSON.stringify({ at: new Date().toISOString(), who: 'you', id, what, title }) + '\n') } catch { /* the history misses a line, the board does not */ }
+}
+function historyOf(root: string, id: string): Entry[] {
+  try { return readFileSync(logFile(root), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l) as Entry } catch { return null } }).filter((e): e is Entry => !!e && e.id === id).slice(-200) } catch { return [] }
+}
+const PRIO = ['none', 'urgent', 'high', 'medium', 'low']
+function described(a: Task, b: Task): string {
+  const w: string[] = []
+  if (a.status !== b.status) w.push(`moved from ${a.status} to ${b.status}`)
+  if (a.title !== b.title) w.push('renamed')
+  if (a.description !== b.description) w.push('description changed')
+  if (a.priority !== b.priority) w.push(`priority ${PRIO[b.priority]}`)
+  if (a.agent !== b.agent) w.push(b.agent ? `given to ${b.agent}` : 'agent cleared')
+  return w.join(', ')
+}
+
+/* where the agents' task tools are, and the command that runs them with Mira's own binary (no Node to install) */
+export const boardServer = () => (app.isPackaged ? join(process.resourcesPath, 'board', 'tasks-server.mjs') : join(app.getAppPath(), 'board', 'tasks-server.mjs'))
+export const boardServerSpec = (agent: string, root?: string) => ({
+  command: process.execPath,
+  args: [boardServer(), '--agent', agent, ...(root ? ['--root', root] : [])],
+  env: { ELECTRON_RUN_AS_NODE: '1' }
+})
+
 let writing = 0
 function write(root: string, f: File): void {
   // written whole then renamed : an agent reading at the same time never sees half a file
@@ -100,8 +142,7 @@ export const boardHookCmd = () => `[ -n "$MIRA_PTY" ] && f="$MIRA_EVENTS/$MIRA_P
 export function boardRules(root: string): string {
   const f = read(root)
   return [
-    `Mira task board: this project's tasks are in .miraterminal/tasks.json. The user sees the same board in Mira and sees your edits at once.`,
-    `Read it when you start on a request, and keep it true as you work. It is shared between you, the user and the other agents in this project.`,
+    `Mira task board: this project's tasks are shared between you, the user (who sees them on Mira's board) and the other agents in this project. Use the mira-tasks tools for them (board_changes when you start on a request, then tasks_list, task_add, task_update). Only if those tools are missing, edit .miraterminal/tasks.json directly.`,
     `Statuses, in order: backlog, todo, progress, review, done (or canceled). When you start a task, set it to "progress". When it is built, set "review" and say in its description what the user should test.`,
     `Set "done" only once the user has tested it and it is committed or shipped. Never commit or push only to finish a task.`,
     `When you notice work worth tracking (something left unfinished, not committed, a follow-up, a bug you saw), add a task and tell the user in one line.`,
@@ -142,20 +183,33 @@ export function registerTasks(): void {
   // a new task (no id) or a change to one : only the fields given change
   ipcMain.handle('tasks:save', (_e, root: string, t: Record<string, unknown>) => {
     if (!guard(root) || !t || typeof t !== 'object') return null
-    const f = read(root)
-    const prev = typeof t.id === 'string' ? f.tasks.find((x) => x.id === t.id) : undefined
-    const merged = prev ? { ...prev, ...t } : t
-    const task = clean(merged, prev)
-    if (!prev) { task.id = `${f.prefix}-${f.next}`; f.next += 1; f.tasks.push(task) }
-    else f.tasks = f.tasks.map((x) => (x.id === prev.id ? task : x))
-    write(root, f)
+    // read and written under the lock : an agent's change made a moment before is kept
+    const { task, prev } = withLock(root, () => {
+      const f = read(root)
+      const prev = typeof t.id === 'string' ? f.tasks.find((x) => x.id === t.id) : undefined
+      const merged = prev ? { ...prev, ...t } : t
+      const task = clean(merged, prev)
+      if (!prev) { task.id = `${f.prefix}-${f.next}`; f.next += 1; f.tasks.push(task) }
+      else f.tasks = f.tasks.map((x) => (x.id === prev.id ? task : x))
+      write(root, f)
+      return { task, prev }
+    })
+    const what = prev ? described(prev, task) : `added (${task.status})`
+    if (what) logChange(root, task.id, what, task.title)
     return task
   })
   ipcMain.handle('tasks:delete', (_e, root: string, id: string) => {
     if (!guard(root) || typeof id !== 'string') return false
-    const f = read(root)
-    f.tasks = f.tasks.filter((x) => x.id !== id).map((x) => (x.parent === id ? { ...x, parent: '' } : x))
-    write(root, f)
+    const gone = withLock(root, () => {
+      const f = read(root)
+      const gone = f.tasks.find((x) => x.id === id)
+      f.tasks = f.tasks.filter((x) => x.id !== id).map((x) => (x.parent === id ? { ...x, parent: '' } : x))
+      write(root, f)
+      return gone
+    })
+    if (gone) logChange(root, id, 'deleted', gone.title)
     return true
   })
+  // a task's history : who created it, worked on it, moved it, and when
+  ipcMain.handle('tasks:history', (_e, root: string, id: string) => (guard(root) && typeof id === 'string' ? historyOf(root, id) : []))
 }

@@ -162,8 +162,8 @@ export function TaskRow({ t, project, part, open, parts, agent, agentName, tab, 
 const FLOW: TaskStatus[] = ['backlog', 'todo', 'progress', 'review', 'done']
 const day = (ms: number) => new Date(ms).toLocaleDateString('en', { month: 'short', day: 'numeric' }) + ', ' + new Date(ms).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })
 
-export function TaskPage({ t, project, part, parts, agent, agentName, agents, tab, onSave, onStart, onDelete, onCopy, onClose, onStep }: {
-  t: Task; project: string; part?: Part; parts: Part[]; agent: string; agentName: string
+export function TaskPage({ t, project, root, part, parts, agent, agentName, agents, tab, onSave, onStart, onDelete, onCopy, onClose, onStep }: {
+  t: Task; project: string; /* the project's folder, for the task's history */ root?: string; part?: Part; parts: Part[]; agent: string; agentName: string
   /* the agents installed on this computer, to choose who takes the task */ agents: { id: string; label: string }[]
   tab?: { status?: 'working' | 'needs' | 'done'; seen?: boolean }
   onSave: (t: Partial<Task>) => Promise<Task | null>; onStart: () => void; onDelete: () => void; onCopy: (what: string) => void; onClose: () => void
@@ -173,6 +173,9 @@ export function TaskPage({ t, project, part, parts, agent, agentName, agents, ta
   const [desc, setDesc] = useState(t.description)
   const [ask, setAsk] = useState(false)
   useEffect(() => { setTitle(t.title); setDesc(t.description); setAsk(false) }, [t.id, t.title, t.description])
+  // its history, from the idea to done : you on the board, the agents through their task tools
+  const [history, setHistory] = useState<{ at: string; who: string; what: string }[]>([])
+  useEffect(() => { if (root) void window.mira.tasks.history(root, t.id).then((h) => setHistory([...h].reverse())) }, [root, t.id, t.updatedAt])
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key)
@@ -249,8 +252,14 @@ export function TaskPage({ t, project, part, parts, agent, agentName, agents, ta
               <PrimaryButton onClick={onStart} icon={<AgentIcon id={who} />}>{tab ? 'Go to its tab' : `Start with ${whoName}`}</PrimaryButton>
               <SecondaryButton onClick={() => copy(promptOf(t, project, part), 'Task copied as a prompt')} icon={<Copy size={12} />}>Copy as prompt</SecondaryButton>
             </div>
-            <div className="mt-auto flex flex-col border-t border-line px-4 pt-3 pb-4">
-              <span className="flex h-8 items-center text-body font-semibold text-text">Activity</span>
+            <div className="mt-auto flex max-h-[60%] min-h-0 flex-col border-t border-line px-4 pt-3 pb-4">
+              <span className="flex h-8 shrink-0 items-center text-body font-semibold text-text">Activity</span>
+              {history.length > 0 && <div className="min-h-0 overflow-y-auto">{history.map((e, i) => (
+                <div key={i} className="flex gap-2 py-1.5 text-body">
+                  {e.who === 'you' ? <UserRound size={ICON} className="mt-0.5 shrink-0 text-text-2" /> : <AgentIcon id={e.who} />}
+                  <span className="min-w-0 flex-1"><span className="font-medium text-text">{e.who === 'you' ? 'You' : agents.find((x) => x.id === e.who)?.label ?? e.who}</span> <span className="text-text-2">{e.what}</span>
+                    <span className="block text-meta tnum text-text-3">{day(Date.parse(e.at))}</span></span>
+                </div>))}</div>}
               {tab && <span className="flex h-8 items-center gap-2 text-body"><AgentIcon id={who} /><span className="font-medium text-text">{whoName}</span><span className="ml-auto text-text-2">has a tab on it</span></span>}
               {t.updatedAt > t.createdAt + 1000 && <span className="flex h-8 items-center justify-between gap-2 text-body"><span className="font-medium text-text">Last change</span><span className="tnum text-text-2">{day(t.updatedAt)}</span></span>}
               <span className="flex h-8 items-center justify-between gap-2 text-body"><span className="font-medium text-text">Created</span><span className="tnum text-text-2">{day(t.createdAt)}</span></span>
