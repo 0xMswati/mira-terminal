@@ -16,7 +16,7 @@
   A terminal made for coding agents. Run them side by side, see a live map of every project, and keep every task on one board, on your machine.
 </p>
 
-<h3 align="center"><a href="https://github.com/mira-foundry/mira-terminal/releases/latest"><ins>Download Mira</ins></a> &nbsp;&nbsp; <a href="#features"><ins>See the features →</ins></a></h3>
+<h3 align="center"><a href="https://www.mira-terminal.com"><ins>mira-terminal.com</ins></a> &nbsp;&nbsp; <a href="https://github.com/mira-foundry/mira-terminal/releases/latest"><ins>Download Mira</ins></a> &nbsp;&nbsp; <a href="https://www.mira-terminal.com/docs"><ins>Docs</ins></a> &nbsp;&nbsp; <a href="#features"><ins>See the features →</ins></a></h3>
 
 <p align="center">
   <img src="docs/assets/readme-hero.jpg" alt="Mira Terminal with Claude Code, Codex and Gemini CLI in one window and the live map of the project on the right" width="960" />
@@ -173,6 +173,8 @@ pnpm dev
 | `pnpm dist:linux` | Packages the Linux AppImage into `dist/` |
 
 macOS is where Mira is used every day. Windows and Linux builds are new: reports and fixes from people on those systems are very welcome.
+
+The full documentation is at [mira-terminal.com/docs](https://www.mira-terminal.com/docs), and guides for working with coding agents at [mira-terminal.com/runbook](https://www.mira-terminal.com/runbook).
 
 ## Trusted projects
 
