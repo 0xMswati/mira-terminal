@@ -1,5 +1,9 @@
-# Builds the app when a version tag is pushed (v0.2.0, v1.0.0 ...) : macOS for Apple silicon and Intel (.dmg, .zip),
-# Windows x64 (.exe installer) and Linux x64 (.AppImage), all attached to one draft GitHub release. Publish the draft by hand once it is checked.
+# Every commit on main is a release : the version after the last tag (0.1.3 -> 0.1.4), or the one in package.json when it is
+# higher (to start 0.2.0, set it there). The app is built for macOS (Apple silicon and Intel: .dmg, .zip), Windows x64
+# (.exe installer) and Linux x64 (.AppImage), then the release is published with its notes, written from the commits since
+# the last version (feat, fix and perf lines; .github/release-footer.md below them). Users get it through the app's updates,
+# the site's download links (releases/latest), Homebrew (the tap updates itself) and the site's changelog.
+# A commit that only touches documentation is not released. A version tag pushed by hand (v1.0.0) is built the same way.
 #
 # Signing and notarization run only when these repository secrets exist (otherwise the builds are unsigned):
 #   CSC_LINK, CSC_KEY_PASSWORD             Developer ID Application certificate (.p12, base64) and its password
@@ -9,14 +13,47 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE', '.github/ISSUE_TEMPLATE/**']
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# one release at a time, in order
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Choose the version and tag the commit
+        id: v
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            v="${GITHUB_REF_NAME#v}"
+          else
+            last=$(git tag -l 'v*' --sort=-v:refname | head -1); last="${last#v}"; last="${last:-0.0.0}"
+            IFS=. read -r a b c <<< "$last"; v="$a.$b.$((c + 1))"
+            pkg=$(node -p "require('./package.json').version")
+            [ "$(printf '%s\n%s\n' "$v" "$pkg" | sort -V | tail -1)" = "$pkg" ] && [ "$pkg" != "$last" ] && v="$pkg"
+            git tag "v$v" "$GITHUB_SHA"
+            git push origin "v$v"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Version $v"
+
   mac:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +78,9 @@ jobs:
 
       - run: pnpm typecheck
 
+      # the version chosen above, for this build only (the app, its installers and its update feed carry it)
+      - run: npm pkg set version=${{ needs.version.outputs.version }}
+
       - name: Build and publish to a draft release
         # without the signing secrets the build is signed ad hoc ("-") : an app left unsigned has a broken seal, and macOS
         # calls it "damaged" with no way to open it ; ad hoc, it is only "not verified" and opens from Privacy & Security.
@@ -59,6 +99,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +120,9 @@ jobs:
 
       - run: pnpm typecheck
 
+      # the version chosen above, for this build only (the app, its installers and its update feed carry it)
+      - run: npm pkg set version=${{ needs.version.outputs.version }}
+
       # unsigned for now : Windows SmartScreen warns on the first launch ("More info", then "Run anyway")
       - name: Build and publish to a draft release
         run: pnpm exec electron-vite build && pnpm exec electron-builder --win --x64 --publish always
@@ -86,6 +130,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   linux:
+    needs: version
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -101,7 +146,28 @@ jobs:
 
       - run: pnpm typecheck
 
+      # the version chosen above, for this build only (the app, its installers and its update feed carry it)
+      - run: npm pkg set version=${{ needs.version.outputs.version }}
+
       - name: Build and publish to a draft release
         run: pnpm exec electron-vite build && pnpm exec electron-builder --linux AppImage --x64 --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    needs: [version, mac, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Write the notes and publish the release
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          prev=$(git tag -l 'v*' --sort=-v:refname | grep -vx "v$v" | head -1)
+          lines=$(git log --format='%s' "$prev..v$v" | sed -nE 's/^(feat|fix|perf)(\([^)]*\))?!?: (.+)$/- \3/p' | perl -pe 's/^- (.)/- \u$1/; s/$/./ unless /[.!?]$/')
+          { echo "What is new since ${prev#v}:"; echo; echo "${lines:-- Small fixes and improvements.}"; echo; cat .github/release-footer.md; } > notes.md
+          gh release edit "v$v" --title "Mira Terminal $v (preview)" --notes-file notes.md --draft=false --latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
