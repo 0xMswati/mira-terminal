@@ -1,6 +1,6 @@
 /* Projects: list kept in the app's data folder, adding a folder, cloning a repository, git init */
 import { app, dialog, ipcMain, BrowserWindow } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { ensureStructureMap } from './structure'
@@ -54,31 +54,53 @@ function run(cmd: string, args: string[], cwd: string, onLine?: (l: string) => v
   })
 }
 
-/* the project's own icon, if it has one : the favicon its web pages point to, or a usual file name in the usual folders.
+/* the project's own icon, if it has one, found by a short walk of its folders (dependencies and build output skipped) :
+   first the favicon a web page of the project points to, then the best-named image (favicon, logo, app icon), the least deep first.
    Read only inside the project, small images only, given to the page as a data URL (an <img> never runs what is in it) */
-const DIRS = ['', 'public', 'static', 'app', 'src', 'src/app', 'app/img', 'assets', 'img', 'web', 'web/public', 'frontend/public', 'client/public', 'apps/web/public', 'docs']
-const NAMES = ['favicon.svg', 'favicon.png', 'favicon.ico', 'icon.svg', 'icon.png', 'apple-touch-icon.png', 'logo.svg', 'logo.png']
 const MIME: Record<string, string> = { '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }
+const SKIP = new Set(['node_modules', '.git', 'dist', 'out', '.next', '.nuxt', '.svelte-kit', '.output', 'coverage', 'vendor', 'target', 'Pods', 'venv', '.venv', '__pycache__', '.cache', 'tmp', 'release'])
+// the lower the better : what the file is called, then how deep it is
+const RANK: [RegExp, number][] = [[/^favicon$/, 0], [/^(logo|app-?icon|icon|apple-touch-icon|ic_launcher)$/, 1], [/(^|[-_.])(favicon|logo)([-_.@]|$)/, 2], [/(^|[-_.])(app-?icon|icon)([-_.@]|$)/, 3]]
 function projectIcon(root: string): string {
-  const inside = (f: string) => { const r = resolve(f); return r.startsWith(resolve(root) + sep) ? r : null }
+  const top = resolve(root)
+  const inside = (f: string) => { const r = resolve(f); return r.startsWith(top + sep) ? r : null }
   const read = (f: string | null) => {
     try {
       if (!f || !MIME[extname(f).toLowerCase()] || !existsSync(f) || statSync(f).size > 300_000) return ''
       return `data:${MIME[extname(f).toLowerCase()]};base64,${readFileSync(f).toString('base64')}`
     } catch { return '' }
   }
-  // 1. what the web pages say (<link rel="icon" href="…">), the page's folder taken as the site's root
-  for (const d of ['', 'public', 'app', 'src', 'web', 'frontend', 'client']) {
-    const html = join(root, d, 'index.html')
-    if (!existsSync(html)) continue
+  const pages: string[] = [], found: { f: string; score: number }[] = []
+  let left = 3000
+  const walk = (dir: string, depth: number) => {
+    let items: import('node:fs').Dirent[] = []
+    try { items = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const it of items) {
+      if (--left < 0) return
+      const f = join(dir, it.name)
+      if (it.isDirectory()) { if (depth < 4 && !SKIP.has(it.name) && !it.name.startsWith('.')) walk(f, depth + 1); continue }
+      if (!it.isFile()) continue
+      if (it.name === 'index.html') { pages.push(f); continue }
+      if (!MIME[extname(it.name).toLowerCase()]) continue
+      const name = basename(it.name, extname(it.name)).toLowerCase().replace(/@\dx$/, '')
+      const r = RANK.find(([re]) => re.test(name))
+      if (r) found.push({ f, score: r[1] * 10 + depth })
+    }
+  }
+  walk(top, 0)
+  // 1. what the web pages say (<link rel="icon" href="…">), the least deep page first
+  for (const html of pages.sort((x, y) => x.split(sep).length - y.split(sep).length)) {
     try {
       const m = readFileSync(html, 'utf8').slice(0, 20000).match(/<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]*>/i)
       const href = m?.[0].match(/href=["']([^"'?#]+)/i)?.[1]
-      if (href && !/^(https?:|data:|\/\/)/i.test(href)) { const r = read(inside(join(dirname(html), href.replace(/^\//, '')))); if (r) return r }
+      if (!href || /^(https?:|data:|\/\/)/i.test(href)) continue
+      // a path from the site's root is looked for next to the page, then in its public folder
+      const h = href.replace(/^\//, '')
+      for (const base of [dirname(html), join(dirname(html), 'public'), top, join(top, 'public')]) { const r = read(inside(join(base, h))); if (r) return r }
     } catch { /* unreadable page */ }
   }
-  // 2. the usual names in the usual folders
-  for (const d of DIRS) for (const n of NAMES) { const r = read(inside(join(root, d, n))); if (r) return r }
+  // 2. the best-named image
+  for (const { f } of found.sort((x, y) => x.score - y.score)) { const r = read(inside(f)); if (r) return r }
   return ''
 }
 
