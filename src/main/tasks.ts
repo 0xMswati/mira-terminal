@@ -3,7 +3,11 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { basename, join } from 'node:path'
+import { appendFileSync } from 'node:fs'
 import { isKnown } from './projects'
+import { eventsDir } from './agentevents'
+import { agentTerminals } from './terminals'
+import { getSettings } from './settings'
 import { noLinks } from './safepath'
 
 export type Status = 'backlog' | 'todo' | 'progress' | 'review' | 'done' | 'canceled'
@@ -62,21 +66,67 @@ function write(root: string, f: File): void {
   renameSync(tmp, file(root))
   // every view of the list follows, whoever changed it
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('tasks:changed', root)
+  tell(root, 'the user, on the board')
   follow(root)
 }
+
+/* The agents running in a project hear what changed on its board : Mira notes each change for every agent there,
+   and Claude's prompt hook hands the notes over with the next message (then clears them). */
+const seen = new Map<string, Map<string, { title: string; status: Status }>>()
+const snapshot = (root: string) => new Map(read(root).tasks.map((t) => [t.id, { title: t.title, status: t.status }]))
+function tell(root: string, who: string): void {
+  const before = seen.get(root), now = snapshot(root)
+  seen.set(root, now)
+  if (!before || !getSettings().taskBoard) return
+  const lines: string[] = []
+  for (const [id, t] of now) {
+    const b = before.get(id)
+    if (!b) lines.push(`${id} added (${t.status}): ${t.title}`)
+    else if (b.status !== t.status) lines.push(`${id} moved from ${b.status} to ${t.status}: ${t.title}`)
+    else if (b.title !== t.title) lines.push(`${id} renamed: ${t.title}`)
+  }
+  for (const [id, b] of before) if (!now.has(id)) lines.push(`${id} deleted: ${b.title}`)
+  if (!lines.length) return
+  const note = lines.map((l) => `- ${l} (by ${who})`).join('\n') + '\n'
+  for (const a of agentTerminals()) {
+    if (a.cwd !== root && !a.cwd.startsWith(root + '/')) continue
+    try { appendFileSync(join(eventsDir(), `${a.id}.board`), note) } catch { /* the note is lost, the board itself is not */ }
+  }
+}
+// read by the hook : the notes waiting for this terminal, printed once
+export const boardHookCmd = () => `[ -n "$MIRA_PTY" ] && f="$MIRA_EVENTS/$MIRA_PTY.board" && [ -f "$f" ] && { echo "Changes on this project's task board (.miraterminal/tasks.json) since your last turn:"; cat "$f"; rm -f "$f"; } || true`
+
+/* what every agent Mira starts in a project is told about its board */
+export function boardRules(root: string): string {
+  const f = read(root)
+  return [
+    `Mira task board: this project's tasks are in .miraterminal/tasks.json. The user sees the same board in Mira and sees your edits at once.`,
+    `Read it when you start on a request, and keep it true as you work. It is shared between you, the user and the other agents in this project.`,
+    `Statuses, in order: backlog, todo, progress, review, done (or canceled). When you start a task, set it to "progress". When it is built, set "review" and say in its description what the user should test.`,
+    `Set "done" only once the user has tested it and it is committed or shipped. Never commit or push only to finish a task.`,
+    `When you notice work worth tracking (something left unfinished, not committed, a follow-up, a bug you saw), add a task and tell the user in one line.`,
+    `Edit the file as JSON and keep its shape: {"version":1,"prefix":"${f.prefix}","next":N,"tasks":[...]}. A new task takes the id "${f.prefix}-N" and next becomes N+1.`,
+    `Each task: id, title, description, status, priority (0 none, 1 urgent to 4 low), labels, part, parent, branch, agent, order, createdAt, updatedAt (milliseconds since 1970). Titles and descriptions in the user's language.`
+  ].join('\n')
+}
+// an agent started in a project : its board is watched from now on, so it hears the changes
+export function watchBoard(root: string): void { if (!seen.has(root)) seen.set(root, snapshot(root)); follow(root) }
 
 const watchers = new Map<string, FSWatcher>()
 function follow(root: string): void {
   if (watchers.has(root)) return
   const dir = join(root, '.miraterminal')
-  // a project without the folder yet : watched once a task is written there
-  if (!existsSync(dir)) return
+  // a project without the folder yet : watched once it appears (an agent may write the first task)
+  if (!existsSync(dir)) {
+    try { const w = watch(root, (_e, name) => { if (name === '.miraterminal' && existsSync(dir)) { w.close(); watchers.delete(root); follow(root) } }); watchers.set(root, w) } catch { /* watched once a task is written */ }
+    return
+  }
   let t: NodeJS.Timeout | undefined
   try {
     watchers.set(root, watch(dir, (_e, name) => {
       if (name !== 'tasks.json' || Date.now() - writing < 300) return
       clearTimeout(t)
-      t = setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('tasks:changed', root) }, 150)
+      t = setTimeout(() => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('tasks:changed', root); tell(root, 'an agent, in the file') }, 150)
     }))
   } catch { /* no watching : the list still works, refreshed by hand */ }
 }

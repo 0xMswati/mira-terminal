@@ -48,6 +48,7 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'agent-claude', section: 'agents', label: 'Claude Code', words: 'claude anthropic' },
   { id: 'agent-codex', section: 'agents', label: 'Codex', words: 'openai chatgpt' },
   { id: 'accounts', section: 'agents', label: 'Accounts', words: 'sign in login logout email plan claude codex switch' },
+  { id: 'taskBoard', section: 'agents', label: 'Agents follow the task board', words: 'tasks board todo review status coordination' },
   { id: 'markCommits', section: 'agents', label: 'Mention Mira in agent commits', words: 'attribution commit pull request made with' },
   { id: 'shell', section: 'terminal', label: 'Shell', words: 'zsh bash fish' },
   { id: 'keepAwake', section: 'general', label: 'Keep the computer awake', words: 'sleep caffeinate battery' },
@@ -339,6 +340,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                 {L('askBeforeDelete', 'Ask before deleting files', 'Claude Code asks before rm, git clean and git reset --hard, even when it accepts edits.', <Toggle on={s.askBeforeDelete} set={(v) => set({ askBeforeDelete: v })} />)}
               </Card>
               <Card>
+                {L('taskBoard', 'Agents follow the task board', 'Agents you start in a project read its tasks, move them as they work (in progress, then to review for you to test) and add the ones worth keeping. Claude also hears what changed on the board at each message. Applies to Claude Code, Codex and Grok CLI, from their next start.', <Toggle on={s.taskBoard} set={(v) => set({ taskBoard: v })} />)}
                 {L('markCommits', 'Mention Mira in agent commits', 'Adds Made with Mira Terminal and the agent name to commits agents make from Mira, with Mira Terminal as co-author, and to Claude Code pull requests. The agent keeps its own mention. Never over your own attribution setting.', <Toggle on={s.markCommits} set={(v) => set({ markCommits: v })} />)}
               </Card>
               {agents.filter((a) => a.installed).map((a) => {

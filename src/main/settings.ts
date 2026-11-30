@@ -25,6 +25,8 @@ export const DEFAULTS = {
   askBeforeDelete: true,
   // a light mention on commits and pull requests an agent makes from Mira
   markCommits: true,
+  // agents read and update their project's task board ; Claude hears what changed on it at each message
+  taskBoard: true,
   // editor
   editorAutoSave: 'delay' as 'off' | 'delay' | 'focus',
   editorFontSize: 13,
@@ -150,6 +152,7 @@ function clean(raw: Record<string, unknown>): Settings {
     protectSecrets: pick(raw.protectSecrets, d.protectSecrets, bool),
     keepAwake: pick(raw.keepAwake, d.keepAwake, oneOf('off', 'agents', 'always')),
     markCommits: pick(raw.markCommits, d.markCommits, bool),
+    taskBoard: pick(raw.taskBoard, d.taskBoard, bool),
     defaultAgent: pick(raw.defaultAgent, d.defaultAgent, oneOf(...AGENT_IDS)),
     agentMode: pick(raw.agentMode, d.agentMode, oneOf('default', 'edits', 'plan', 'yolo')),
     blockWritesOutside: pick(raw.blockWritesOutside, d.blockWritesOutside, bool),

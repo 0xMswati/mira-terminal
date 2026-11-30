@@ -9,7 +9,7 @@ import { AGENTS } from './agents'
 import { eventsDir } from './agentevents'
 import { gitBash, isWin } from './platform'
 
-type Term = { proc: pty.IPty; owner: number }
+type Term = { proc: pty.IPty; owner: number; cwd: string; agent?: string }
 const terms = new Map<string, Term>()
 let seq = 0
 
@@ -32,6 +32,9 @@ function proxyEnv(): Record<string, string> {
   return { HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, http_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy }
 }
 export const openTerminals = (): number => terms.size
+// the agents running now, with the folder each one was started in
+export const agentTerminals = (): { id: string; cwd: string; agent: string }[] =>
+  [...terms].filter(([, t]) => t.agent).map(([id, t]) => ({ id, cwd: t.cwd, agent: t.agent! }))
 
 export function registerTerminals(): void {
   ipcMain.handle('term:create', (e, opts: { cwd?: string; cols: number; rows: number; command?: string; args?: string[]; run?: string; agent?: string; once?: boolean }) => {
@@ -54,7 +57,7 @@ export function registerTerminals(): void {
       env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MiraTerminal', MIRA_PTY: id, MIRA_EVENTS: eventsDir(), ...proxyEnv(), ...markEnv(opts.agent) } as Record<string, string>
     })
     const owner = e.sender.id
-    terms.set(id, { proc, owner })
+    terms.set(id, { proc, owner, cwd, agent: opts.agent })
     proc.onData((data) => webContents.fromId(owner)?.send('term:data', id, data))
     proc.onExit(({ exitCode }) => {
       terms.delete(id)

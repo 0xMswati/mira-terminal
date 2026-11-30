@@ -6,9 +6,10 @@ import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { getSettings } from './settings'
-import { isTrusted } from './projects'
+import { isKnown, isTrusted } from './projects'
 import { accountEnv, activeDir, claudeKeychainService } from './accounts'
 import { hookCmd } from './agentevents'
+import { boardHookCmd, boardRules, watchBoard } from './tasks'
 import { MIRA_COAUTHOR } from './githooks'
 import { posixShell, isMac } from './platform'
 
@@ -135,6 +136,9 @@ export function registerAgents(): void {
     const flags = FLAGS[id]?.[mode] ?? []
     const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`
     const extra: string[] = []
+    // the project's task board : the agent reads and updates it, and hears what changed on it (Settings, Agents)
+    const board = st.taskBoard && !!root && isKnown(root)
+    if (board) watchBoard(root!)
     if (id === 'claude') {
       // Claude Code settings for this session only : protections, and a light "made with Mira" kept with Claude's own line
       const own = await readFile(join(activeDir('claude') || join(homedir(), '.claude'), 'settings.json'), 'utf8').then(JSON.parse).catch(() => ({}))
@@ -150,12 +154,17 @@ export function registerAgents(): void {
       const h = (k: 'working' | 'needs' | 'done', matcher?: string) => [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: hookCmd(k) }] }]
       // a real question only (a permission, a question to answer) : the "waiting for your input" reminder after a minute idle
       // would turn a finished tab into one that asks something
-      cfg.hooks = { UserPromptSubmit: h('working'), PreToolUse: h('working'), Notification: h('needs', 'permission_prompt|elicitation_dialog'), PermissionRequest: h('needs'), Stop: h('done') }
+      const prompt = h('working')
+      if (board) prompt[0].hooks.push({ type: 'command', command: boardHookCmd() })
+      cfg.hooks = { UserPromptSubmit: prompt, PreToolUse: h('working'), Notification: h('needs', 'permission_prompt|elicitation_dialog'), PermissionRequest: h('needs'), Stop: h('done') }
       if (st.markCommits && own.attribution === undefined && own.includeCoAuthoredBy === undefined) {
         cfg.attribution = { commit: `Made with Mira Terminal and Claude Code\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n${MIRA_COAUTHOR}`, pr: 'Made with [Mira Terminal](https://github.com/mira-foundry/mira-terminal) and Claude Code' }
       }
       if (Object.keys(cfg).length) extra.push('--settings', q(JSON.stringify(cfg)))
+      if (board) extra.push('--append-system-prompt', q(boardRules(root!)))
     }
+    if (id === 'codex' && board) extra.push('-c', q(`developer_instructions=${JSON.stringify(boardRules(root!))}`))
+    if (id === 'grok' && board) extra.push('--rules', q(boardRules(root!)))
     if (id === 'codex' && st.blockWritesOutside && mode === 'default') extra.push('--sandbox', 'workspace-write')
     // Codex calls its notify program when a turn is complete
     if (id === 'codex') extra.push('-c', q(`notify=["sh","-c",${JSON.stringify(hookCmd('done'))}]`))

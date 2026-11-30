@@ -22,7 +22,7 @@ export type Settings = {
   restoreSession: boolean; resumeAgents: boolean; tabOrder: 'recent' | 'fixed'; openIn: 'Finder' | 'Visual Studio Code' | 'Cursor' | 'Zed' | 'Terminal' | 'iTerm'
   confirmCloseRunning: boolean; launchAtLogin: boolean; menuBarIcon: boolean; summonShortcut: 'off' | 'Alt+Space' | 'Control+`' | 'Command+Shift+Space'
   editorAutoSave: 'off' | 'delay' | 'focus'; editorFontSize: number; editorTabSize: number; editorWordWrap: boolean; editorMinimap: boolean; editorLineNumbers: boolean; editorWhitespace: boolean; showExplorer: boolean; rightPanel: 'off' | 'map' | 'files' | 'tasks'; rightWidth: number
-  markCommits: boolean; startPage: 'welcome' | 'last'; confirmQuit: boolean; newTerminalDir: 'project' | 'home'; shell: string
+  markCommits: boolean; taskBoard: boolean; startPage: 'welcome' | 'last'; confirmQuit: boolean; newTerminalDir: 'project' | 'home'; shell: string
   theme: 'system' | 'light' | 'mira' | 'dim' | 'contrast'; tint: 'none' | 'mint' | 'amber' | 'violet' | 'rose' | 'cyan' | 'custom'; tintColor: string; tintAmount: number
   fontSmoothing: boolean; scrollSpeed: number; scrollOnInput: boolean; hideMouse: boolean
   uiFont: 'Geist' | 'System' | 'Inter' | 'Atkinson Hyperlegible'; reduceMotion: boolean; showAppName: boolean
