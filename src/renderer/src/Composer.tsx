@@ -98,10 +98,15 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   }
   // the whole text selected, to copy it : ⌘A, or a double-click
   const selectAll = () => { const r = document.createRange(); r.selectNodeContents(boxRef.current!); const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r); boxRef.current!.focus({ preventScroll: true }) }
+  // a drag selects ; a plain click always moves the cursor, even inside an earlier selection (the browser only clears it after the mouseup)
+  const down = useRef<{ x: number; y: number } | null>(null)
   const up = (e: React.MouseEvent) => {
     if (e.detail === 2 && real) { selectAll(); return }
+    const from = down.current, dragged = !!from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 3
+    down.current = null
     const sel = window.getSelection()
-    if (sel && !sel.isCollapsed && boxRef.current?.contains(sel.anchorNode)) { boxRef.current.focus({ preventScroll: true }); return }
+    if (dragged && sel && !sel.isCollapsed && boxRef.current?.contains(sel.anchorNode)) { boxRef.current.focus({ preventScroll: true }); return }
+    sel?.removeAllRanges()
     place(e.clientX, e.clientY); focusTerm()
   }
   const onKey = (e: React.KeyboardEvent) => {
@@ -121,7 +126,7 @@ export function Composer({ agent, view, status, focused, showFooter, paste, keys
   }, [ghost, agentAt])
   const caretAt = ghost ?? view?.caret ?? null
   const text = (
-    <div ref={boxRef} tabIndex={-1} onMouseUp={up} onKeyDown={onKey} className="min-w-0 flex-1 cursor-text py-[3px] text-body whitespace-pre-wrap break-words text-text outline-none select-text">
+    <div ref={boxRef} tabIndex={-1} onMouseDown={(e) => { down.current = { x: e.clientX, y: e.clientY } }} onMouseUp={up} onKeyDown={onKey} className="min-w-0 flex-1 cursor-text py-[3px] text-body whitespace-pre-wrap break-words text-text outline-none select-text">
       {lines.map((l, i) => <Line key={i} row={i} spans={l} caret={focused && caretAt?.line === i ? caretAt.col : undefined} />)}
       {heard && voice !== 'off' && <div className="min-h-5 text-text-3">{heard}</div>}
     </div>
