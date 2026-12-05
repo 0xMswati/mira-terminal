@@ -7,7 +7,8 @@ export type AgentUsage = { id: string; session: UsageWindow | null; weekly: Usag
 export type ProjectInfo = { id: string; name: string; path: string; addedAt: number; openedAt: number; git: boolean; trusted?: boolean }
 
 export type AgentConf = { show: boolean; mode: 'inherit' | 'default' | 'edits' | 'plan' | 'yolo'; args: string; model: string }
-export type Account = { id: string; agent: 'claude' | 'codex'; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean }
+export type AccountAgent = 'claude' | 'codex' | 'gemini'
+export type Account = { id: string; agent: AccountAgent; dir: string | null; system: boolean; signedIn: boolean; email: string; plan: string; active: boolean }
 export type Analysis = { state: 'idle' | 'running' | 'done' | 'error' | 'stopped'; placeholder: boolean; agent: string; step: string; phase: number; startedAt: number; error: string }
 export type TaskStatus = 'backlog' | 'todo' | 'progress' | 'review' | 'done' | 'canceled'
 export type Task = { id: string; title: string; description: string; status: TaskStatus; priority: 0 | 1 | 2 | 3 | 4; labels: string[]; part: string; parent: string; branch: string; order: number; createdAt: number; updatedAt: number; agent: string }
@@ -58,10 +59,10 @@ const mira = {
     write: (path: string, text: string) => ipcRenderer.invoke('files:write', path, text) as Promise<boolean>
   },
   accounts: {
-    list: (agent: 'claude' | 'codex') => ipcRenderer.invoke('accounts:list', agent) as Promise<Account[]>,
-    add: (agent: 'claude' | 'codex') => ipcRenderer.invoke('accounts:add', agent) as Promise<{ id: string; command: string } | null>,
-    use: (agent: 'claude' | 'codex', id: string) => ipcRenderer.invoke('accounts:use', agent, id) as Promise<boolean>,
-    remove: (agent: 'claude' | 'codex', id: string) => ipcRenderer.invoke('accounts:remove', agent, id) as Promise<boolean>
+    list: (agent: AccountAgent) => ipcRenderer.invoke('accounts:list', agent) as Promise<Account[]>,
+    add: (agent: AccountAgent) => ipcRenderer.invoke('accounts:add', agent) as Promise<{ id: string; command: string } | null>,
+    use: (agent: AccountAgent, id: string) => ipcRenderer.invoke('accounts:use', agent, id) as Promise<boolean>,
+    remove: (agent: AccountAgent, id: string) => ipcRenderer.invoke('accounts:remove', agent, id) as Promise<boolean>
   },
   customize: {
     list: (project?: string) => ipcRenderer.invoke('customize:list', project) as Promise<CustomItem[]>,

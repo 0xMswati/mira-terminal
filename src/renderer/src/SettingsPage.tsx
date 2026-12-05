@@ -8,7 +8,7 @@ import { AgentIcon, refreshAgents } from './agents'
 import { useSettings } from './settings'
 import { SecondaryButton } from './ui'
 import { SideProjects, stClass, projectState, type SideTab } from './SideProjects'
-import type { Account, AgentInfo, ProjectInfo, Settings } from '../../preload'
+import type { Account, AccountAgent, AgentInfo, ProjectInfo, Settings } from '../../preload'
 import { isMac, kbd } from './platform'
 import { DEFAULT_VOICE_KEY, keyLabel, keyOf } from './voicekey'
 
@@ -49,7 +49,7 @@ const INDEX: { id: string; section: string; label: string; words?: string }[] = 
   { id: 'askBeforeDelete', section: 'agents', label: 'Ask before deleting files', words: 'protection delete rm' },
   { id: 'agent-claude', section: 'agents', label: 'Claude Code', words: 'claude anthropic' },
   { id: 'agent-codex', section: 'agents', label: 'Codex', words: 'openai chatgpt' },
-  { id: 'accounts', section: 'agents', label: 'Accounts', words: 'sign in login logout email plan claude codex switch' },
+  { id: 'accounts', section: 'agents', label: 'Accounts', words: 'sign in login logout email plan claude codex gemini google switch' },
   { id: 'taskBoard', section: 'agents', label: 'Agents follow the task board', words: 'tasks board todo review status coordination' },
   { id: 'markCommits', section: 'agents', label: 'Mention Mira in agent commits', words: 'attribution commit pull request made with' },
   { id: 'shell', section: 'terminal', label: 'Shell', words: 'zsh bash fish' },
@@ -353,7 +353,7 @@ export function SettingsPage({ onClose, version, initial = 'general', project = 
                 const modes: [string, string][] = [['inherit', 'Same as all'], ['default', 'Ask first'], ['edits', 'Accept edits'], ...(a.id === 'claude' ? [['plan', 'Plan only'] as [string, string]] : []), ['yolo', 'Skip all prompts']]
                 return (
                   <Card key={a.id} id={`agent-${a.id}`} flash={flash} title={<span className="flex items-center gap-2"><AgentIcon id={a.id} size={16} />{a.label}<span className="font-mono text-meta text-text-3">{a.path?.replace(/^\/Users\/[^/]+/, '~')}</span></span>}>
-                    {(a.id === 'claude' || a.id === 'codex') && <AgentAccounts agent={a.id} onRun={(cmd, t) => { onRun?.(cmd, t, `Signed in to ${a.label}`); onClose() }} />}
+                    {(a.id === 'claude' || a.id === 'codex' || a.id === 'gemini') && <AgentAccounts agent={a.id} onRun={(cmd, t) => { onRun?.(cmd, t, `Signed in to ${a.label}`); onClose() }} />}
                     <Line id="agent-mode" flash={flash} label="Permission mode" hint={c.mode === 'yolo' ? 'Runs commands and edits files without asking. Only in trusted projects.' : c.mode === 'inherit' ? 'Follows the permissions set for all agents.' : 'What this agent may do without asking you.'}>
                       <Choice value={c.mode} options={modes.filter(([v]) => v !== 'yolo' || !s.lockYolo)} danger="yolo" set={(v) => set({ agents: { [a.id]: { mode: v as Settings['agents'][string]['mode'] } } })} />
                     </Line>
@@ -772,21 +772,25 @@ function ColorField({ value, set }: { value: string; set: (v: string) => void })
 }
 
 /* an agent's accounts, inside its card : who is signed in, which one is used, add or sign out (the sign-in runs in a terminal) */
-function AgentAccounts({ agent, onRun }: { agent: 'claude' | 'codex'; onRun: (command: string, title: string) => void }) {
+const ACCOUNT_NAME: Record<AccountAgent, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' }
+// the usual account, in ~/.claude, ~/.codex or ~/.gemini
+const SYSTEM_SIGN_IN: Record<AccountAgent, string> = { claude: 'claude auth login', codex: 'codex login', gemini: 'gemini' }
+function AgentAccounts({ agent, onRun }: { agent: AccountAgent; onRun: (command: string, title: string) => void }) {
   const hideEmail = !!useSettings()?.hideEmail
   const [list, setList] = useState<Account[]>([])
   const [asking, setAsking] = useState<string | null>(null)
   const load = () => void window.mira.accounts.list(agent).then(setList)
   useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t) }, [])
-  const signIn = (a: Account) => onRun(agent === 'claude' ? `CLAUDE_CONFIG_DIR='${a.dir}' claude auth login` : `CODEX_HOME='${a.dir}' codex login`, 'Sign in')
+  // Add account finishes an unfinished sign-in first, so it gives the command for this one
+  const signIn = async () => { const r = await window.mira.accounts.add(agent); if (r) onRun(r.command, `${ACCOUNT_NAME[agent]} sign in`) }
   return (
     <div data-set="accounts">
       <div className="flex min-h-12 items-center gap-3 py-2.5">
         <div className="min-w-0 flex-1">
           <div className="text-body text-text">Accounts</div>
-          <div className="mt-0.5 text-meta text-text-3">{agent === 'claude' ? 'Extra accounts share your plugins, skills, settings and MCP servers.' : 'Each account keeps its own sign-in.'}</div>
+          <div className="mt-0.5 text-meta text-text-3">{agent === 'claude' ? 'Extra accounts share your plugins, skills, settings and MCP servers.' : agent === 'gemini' ? 'Signs in with Google in your browser, then type /quit. Extra accounts share your settings, extensions and MCP servers.' : 'Each account keeps its own sign-in.'}</div>
         </div>
-        <SecondaryButton onClick={async () => { const r = await window.mira.accounts.add(agent); if (r) onRun(r.command, `${agent === 'claude' ? 'Claude' : 'Codex'} sign in`) }}>Add account</SecondaryButton>
+        <SecondaryButton onClick={() => void signIn()}>Add account</SecondaryButton>
       </div>
       {/* an extra account shows once it is signed in ; Add account finishes an unfinished one */}
       {list.filter((a) => a.system || a.signedIn).map((a) => (
@@ -806,7 +810,7 @@ function AgentAccounts({ agent, onRun }: { agent: 'claude' | 'codex'; onRun: (co
               {a.active
                 ? <span className="flex h-7 items-center gap-1.5 rounded-sm border border-line-strong px-2.5 text-body text-text"><i className="h-1.5 w-1.5 rounded-full bg-ok" />In use</span>
                 : a.signedIn && <SecondaryButton onClick={() => void window.mira.accounts.use(agent, a.id).then(load)}>Use</SecondaryButton>}
-              {!a.signedIn && !a.system && <SecondaryButton onClick={() => signIn(a)}>Sign in</SecondaryButton>}
+              {!a.signedIn && <SecondaryButton onClick={() => (a.system ? onRun(SYSTEM_SIGN_IN[agent], `${ACCOUNT_NAME[agent]} sign in`) : void signIn())}>Sign in</SecondaryButton>}
               {(a.signedIn || !a.system) && <button onClick={() => setAsking(a.id)} className="h-7 rounded-sm border border-bad-line px-3 text-body text-bad hover:bg-bad-soft">{a.system ? 'Sign out' : 'Remove'}</button>}
             </span>
           )}
